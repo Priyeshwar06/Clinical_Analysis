@@ -4,45 +4,43 @@ import { RecentExtractionsTable } from "@/components/RecentExtractionsTable";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Link } from "wouter";
+import { useQuery } from "@tanstack/react-query";
+import { Skeleton } from "@/components/ui/skeleton";
 
-//todo: remove mock functionality
-const mockExtractions = [
-  {
-    id: '1',
-    filename: 'Protocol_Phase2_2024.pdf',
-    date: '2024-01-15 14:30',
-    status: 'success' as const,
-    rowsExtracted: 142,
-  },
-  {
-    id: '2',
-    filename: 'Visit_Schedule_V3.pdf',
-    date: '2024-01-15 11:20',
-    status: 'success' as const,
-    rowsExtracted: 89,
-  },
-  {
-    id: '3',
-    filename: 'Trial_Document_Draft.pdf',
-    date: '2024-01-15 09:45',
-    status: 'processing' as const,
-  },
-  {
-    id: '4',
-    filename: 'Assessment_Matrix.pdf',
-    date: '2024-01-14 16:10',
-    status: 'success' as const,
-    rowsExtracted: 67,
-  },
-  {
-    id: '5',
-    filename: 'Screening_Protocol.pdf',
-    date: '2024-01-14 10:05',
-    status: 'failed' as const,
-  },
-];
+interface Extraction {
+  id: string;
+  filename: string;
+  uploadedAt: string;
+  status: "success" | "processing" | "failed";
+  rowsExtracted?: number;
+}
 
 export default function Home() {
+  const { data: extractions, isLoading } = useQuery<Extraction[]>({
+    queryKey: ["/api/extractions"],
+  });
+
+  const successfulExtractions = extractions?.filter(e => e.status === "success") || [];
+  const recentExtractions = extractions?.slice(0, 5).map(e => ({
+    id: e.id,
+    filename: e.filename,
+    date: new Date(e.uploadedAt).toLocaleString(),
+    status: e.status,
+    rowsExtracted: e.rowsExtracted,
+  })) || [];
+
+  const totalExtractions = extractions?.length || 0;
+  const successRate = totalExtractions > 0 
+    ? ((successfulExtractions.length / totalExtractions) * 100).toFixed(1) + '%'
+    : '0%';
+  
+  const last24h = extractions?.filter(e => {
+    const uploadDate = new Date(e.uploadedAt);
+    const now = new Date();
+    const diff = now.getTime() - uploadDate.getTime();
+    return diff < 24 * 60 * 60 * 1000;
+  }).length || 0;
+
   return (
     <div className="space-y-8">
       <div>
@@ -52,27 +50,41 @@ export default function Home() {
         </p>
       </div>
 
-      <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
-        <StatCard
-          title="Total Extractions"
-          value={42}
-          description="PDFs processed this month"
-          icon={FileText}
-          trend={{ value: "12% from last month", isPositive: true }}
-        />
-        <StatCard
-          title="Success Rate"
-          value="95.2%"
-          description="Extraction accuracy"
-          icon={CheckCircle}
-        />
-        <StatCard
-          title="Recent Activity"
-          value={7}
-          description="Extractions in last 24h"
-          icon={Clock}
-        />
-      </div>
+      {isLoading ? (
+        <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
+          {[1, 2, 3].map(i => (
+            <Card key={i}>
+              <CardHeader className="space-y-2">
+                <Skeleton className="h-4 w-24" />
+              </CardHeader>
+              <CardContent>
+                <Skeleton className="h-8 w-16" />
+              </CardContent>
+            </Card>
+          ))}
+        </div>
+      ) : (
+        <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
+          <StatCard
+            title="Total Extractions"
+            value={totalExtractions}
+            description="All PDF extractions"
+            icon={FileText}
+          />
+          <StatCard
+            title="Success Rate"
+            value={successRate}
+            description="Extraction accuracy"
+            icon={CheckCircle}
+          />
+          <StatCard
+            title="Recent Activity"
+            value={last24h}
+            description="Extractions in last 24h"
+            icon={Clock}
+          />
+        </div>
+      )}
 
       <Card>
         <CardHeader>
@@ -93,7 +105,20 @@ export default function Home() {
         </CardContent>
       </Card>
 
-      <RecentExtractionsTable extractions={mockExtractions} />
+      {isLoading ? (
+        <Card>
+          <CardHeader>
+            <CardTitle>Recent Extractions</CardTitle>
+          </CardHeader>
+          <CardContent className="space-y-4">
+            {[1, 2, 3].map(i => (
+              <Skeleton key={i} className="h-12 w-full" />
+            ))}
+          </CardContent>
+        </Card>
+      ) : (
+        <RecentExtractionsTable extractions={recentExtractions} />
+      )}
     </div>
   );
 }
