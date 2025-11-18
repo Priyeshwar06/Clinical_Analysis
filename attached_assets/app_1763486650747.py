@@ -127,7 +127,7 @@ def countdots(df: pd.DataFrame, visit_row: int = 1):
 # ------------------------------
 load_dotenv()
 # Prefer reading from environment; keep fallback to hard-coded if needed
-GROQ_API_KEY = os.getenv("GROQ_API_KEY", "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")
+GROQ_API_KEY = os.getenv("GROQ_API_KEY")
 if not GROQ_API_KEY:
     st.error("GROQ_API_KEY not found in environment or .env. Please add it and restart.")
     st.stop()
