@@ -23,7 +23,7 @@ export async function extractPDFText(buffer: Buffer): Promise<{ text: string; nu
 
 export async function convertPDFToImages(buffer: Buffer, maxPages: number = 10): Promise<Buffer[]> {
   try {
-    const pngPages = await pdfToPng(buffer, {
+    const pngPages = await pdfToPng(buffer as any, {
       disableFontFace: false,
       useSystemFonts: false,
       viewportScale: 2.0,

@@ -114,6 +114,57 @@ export async function registerRoutes(app: Express): Promise<Server> {
     }
   });
 
+  // Export extraction data as JSON
+  app.get("/api/extractions/:id/export/json", async (req, res) => {
+    try {
+      const extraction = await storage.getExtraction(req.params.id);
+      if (!extraction || !extraction.extractedData) {
+        return res.status(404).json({ error: "Extraction data not found" });
+      }
+
+      const exportData = {
+        filename: extraction.filename,
+        uploadedAt: extraction.uploadedAt,
+        rowsExtracted: extraction.rowsExtracted,
+        extractedData: extraction.extractedData,
+        periodAnalysis: extraction.periodAnalysis,
+        visitMapping: extraction.visitMapping,
+        statistics: extraction.statistics,
+      };
+
+      res.setHeader('Content-Type', 'application/json');
+      res.setHeader('Content-Disposition', `attachment; filename="${extraction.filename.replace('.pdf', '')}.json"`);
+      res.send(JSON.stringify(exportData, null, 2));
+    } catch (error) {
+      res.status(500).json({ error: "Failed to export JSON" });
+    }
+  });
+
+  // Generate AI report using RAG
+  app.post("/api/extractions/:id/generate-report", async (req, res) => {
+    try {
+      const extraction = await storage.getExtraction(req.params.id);
+      if (!extraction || !extraction.extractedData) {
+        return res.status(404).json({ error: "Extraction data not found" });
+      }
+
+      const apiKey = process.env.GROQ_API_KEY;
+      if (!apiKey) {
+        return res.status(500).json({ error: "GROQ_API_KEY not configured. Please add your API key." });
+      }
+
+      const report = await generateRAGReport(extraction, apiKey);
+      res.json({ report });
+    } catch (error) {
+      console.error("Error generating report:", error);
+      const errorMessage = error instanceof Error ? error.message : "Unknown error occurred";
+      res.status(500).json({ 
+        error: "Failed to generate report", 
+        details: errorMessage 
+      });
+    }
+  });
+
   const httpServer = createServer(app);
   return httpServer;
 }
@@ -198,4 +249,92 @@ function convertToCSV(headers: string[], rows: string[][]): string {
   );
 
   return [headerRow, ...dataRows].join('\n');
+}
+
+async function generateRAGReport(extraction: any, apiKey: string): Promise<string> {
+  try {
+    const data = extraction.extractedData as any;
+    const stats = extraction.statistics as any;
+    
+    // Prepare context for the AI
+    const context = {
+      filename: extraction.filename,
+      totalRows: data.rows.length,
+      headers: data.headers,
+      sampleRows: data.rows.slice(0, 5),
+      statistics: stats,
+      periodAnalysis: extraction.periodAnalysis,
+      visitMapping: extraction.visitMapping,
+    };
+
+    const systemPrompt = `You are an expert clinical trial data analyst. Generate a comprehensive report based on the extracted clinical trial visit schedule data.
+
+Your report should include:
+1. Executive Summary
+2. Visit Schedule Overview
+3. Collection Frequency Analysis
+4. Window Periods and Timing
+5. Key Findings and Insights
+6. Recommendations
+
+Use clear, professional language suitable for clinical research professionals.`;
+
+    const userPrompt = `Generate a detailed analysis report for this clinical trial visit schedule data:
+
+Document: ${context.filename}
+Total Rows: ${context.totalRows}
+Headers: ${context.headers.join(', ')}
+
+Statistics:
+- Total Visits: ${stats.totalVisits || 0}
+- Total Assessments: ${stats.totalAssessments || 0}
+- Total Periods: ${stats.totalPeriods || 0}
+
+Visit Collection Counts:
+${JSON.stringify(stats.visitCollectionCounts || {}, null, 2)}
+
+Collection Item Frequency:
+${JSON.stringify(stats.collectionItemFrequency || {}, null, 2)}
+
+Notation Counts:
+${JSON.stringify(stats.notationCounts || {}, null, 2)}
+
+Please analyze this data and provide insights about the trial structure, visit frequency, assessment distribution, and any patterns or recommendations.`;
+
+    const response = await fetch('https://api.groq.com/openai/v1/chat/completions', {
+      method: 'POST',
+      headers: {
+        'Authorization': `Bearer ${apiKey}`,
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify({
+        model: 'llama-3.3-70b-versatile',
+        messages: [
+          {
+            role: 'system',
+            content: systemPrompt,
+          },
+          {
+            role: 'user',
+            content: userPrompt,
+          },
+        ],
+        temperature: 0.3,
+        max_tokens: 2000,
+      }),
+    });
+
+    if (!response.ok) {
+      const errorText = await response.text();
+      throw new Error(`Groq API error: ${errorText}`);
+    }
+
+    const result = await response.json();
+    const report = result.choices?.[0]?.message?.content || "Failed to generate report";
+    
+    return report;
+  } catch (error) {
+    console.error('Error generating RAG report:', error);
+    throw error;
+  }
 }

@@ -1,9 +1,16 @@
 import { AnalysisTabs } from "@/components/AnalysisTabs";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
-import { Download, AlertCircle } from "lucide-react";
-import { useQuery } from "@tanstack/react-query";
+import { Download, AlertCircle, FileText } from "lucide-react";
+import { useQuery, useMutation } from "@tanstack/react-query";
 import { Skeleton } from "@/components/ui/skeleton";
+import { VisitCountChart } from "@/components/VisitCountChart";
+import { CollectionFrequencyChart } from "@/components/CollectionFrequencyChart";
+import { NotationCountsTable } from "@/components/NotationCountsTable";
+import { useState } from "react";
+import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription } from "@/components/ui/dialog";
+import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
+import { useToast } from "@/hooks/use-toast";
 
 interface Extraction {
   id: string;
@@ -17,10 +24,19 @@ interface Extraction {
     totalVisits: number;
     totalPeriods: number;
     totalAssessments: number;
+    visitCollectionCounts?: Record<string, number>;
+    collectionItemFrequency?: Record<string, number>;
+    windowPeriods?: Record<string, string>;
+    daysAndWeeks?: Record<string, { days?: string; weeks?: string }>;
+    notationCounts?: Record<string, number>;
   };
 }
 
 export default function Analysis() {
+  const [reportDialogOpen, setReportDialogOpen] = useState(false);
+  const [generatedReport, setGeneratedReport] = useState<string | null>(null);
+  const { toast } = useToast();
+
   const { data: extractions, isLoading } = useQuery<Extraction[]>({
     queryKey: ["/api/extractions"],
   });
@@ -28,9 +44,65 @@ export default function Analysis() {
   // Get the most recent successful extraction
   const latestExtraction = extractions?.find(e => e.status === "success" && e.periodAnalysis);
 
-  const handleDownloadReport = () => {
+  const generateReportMutation = useMutation({
+    mutationFn: async (extractionId: string) => {
+      const response = await fetch(`/api/extractions/${extractionId}/generate-report`, {
+        method: 'POST',
+      });
+      if (!response.ok) {
+        throw new Error('Failed to generate report');
+      }
+      return response.json();
+    },
+    onSuccess: (data) => {
+      setGeneratedReport(data.report);
+      setReportDialogOpen(true);
+      toast({
+        title: "Report Generated",
+        description: "AI-powered analysis report has been generated successfully.",
+      });
+    },
+    onError: () => {
+      toast({
+        title: "Error",
+        description: "Failed to generate report. Please try again.",
+        variant: "destructive",
+      });
+    },
+  });
+
+  const handleDownloadCSV = () => {
     if (!latestExtraction) return;
     window.open(`/api/extractions/${latestExtraction.id}/export/csv`, '_blank');
+  };
+
+  const handleDownloadJSON = async () => {
+    if (!latestExtraction) return;
+    try {
+      const response = await fetch(`/api/extractions/${latestExtraction.id}/export/json`);
+      if (!response.ok) throw new Error('Failed to download JSON');
+      
+      const blob = await response.blob();
+      const url = window.URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = `${latestExtraction.filename.replace('.pdf', '')}.json`;
+      document.body.appendChild(a);
+      a.click();
+      window.URL.revokeObjectURL(url);
+      document.body.removeChild(a);
+    } catch (error) {
+      toast({
+        title: "Error",
+        description: "Failed to download JSON file",
+        variant: "destructive",
+      });
+    }
+  };
+
+  const handleGenerateReport = () => {
+    if (!latestExtraction) return;
+    generateReportMutation.mutate(latestExtraction.id);
   };
 
   if (isLoading) {
@@ -87,10 +159,32 @@ export default function Analysis() {
             Detailed analysis of extracted clinical trial data
           </p>
         </div>
-        <Button onClick={handleDownloadReport} data-testid="button-download-report">
-          <Download className="w-4 h-4 mr-2" />
-          Download Report
-        </Button>
+        <div className="flex gap-2">
+          <Button 
+            onClick={handleGenerateReport} 
+            variant="outline"
+            disabled={generateReportMutation.isPending}
+          >
+            <FileText className="w-4 h-4 mr-2" />
+            {generateReportMutation.isPending ? "Generating..." : "Generate AI Report"}
+          </Button>
+          <DropdownMenu>
+            <DropdownMenuTrigger asChild>
+              <Button data-testid="button-download-report">
+                <Download className="w-4 h-4 mr-2" />
+                Download
+              </Button>
+            </DropdownMenuTrigger>
+            <DropdownMenuContent>
+              <DropdownMenuItem onClick={handleDownloadCSV}>
+                Download as CSV
+              </DropdownMenuItem>
+              <DropdownMenuItem onClick={handleDownloadJSON}>
+                Download as JSON
+              </DropdownMenuItem>
+            </DropdownMenuContent>
+          </DropdownMenu>
+        </div>
       </div>
 
       <Card>
@@ -117,11 +211,34 @@ export default function Analysis() {
         </CardContent>
       </Card>
 
+      <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
+        <VisitCountChart visitCollectionCounts={latestExtraction.statistics?.visitCollectionCounts} />
+        <NotationCountsTable notationCounts={latestExtraction.statistics?.notationCounts} />
+      </div>
+
+      <CollectionFrequencyChart collectionItemFrequency={latestExtraction.statistics?.collectionItemFrequency} />
+
       <AnalysisTabs
         periodAnalysis={latestExtraction.periodAnalysis}
         visitMapping={latestExtraction.visitMapping}
         statistics={latestExtraction.statistics}
       />
+
+      <Dialog open={reportDialogOpen} onOpenChange={setReportDialogOpen}>
+        <DialogContent className="max-w-3xl max-h-[80vh] overflow-y-auto">
+          <DialogHeader>
+            <DialogTitle>AI-Generated Analysis Report</DialogTitle>
+            <DialogDescription>
+              Based on the extracted clinical trial data
+            </DialogDescription>
+          </DialogHeader>
+          <div className="prose prose-sm dark:prose-invert max-w-none">
+            {generatedReport && (
+              <div className="whitespace-pre-wrap">{generatedReport}</div>
+            )}
+          </div>
+        </DialogContent>
+      </Dialog>
     </div>
   );
 }
