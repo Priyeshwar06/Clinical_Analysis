@@ -1,6 +1,9 @@
 import * as pdfParse from 'pdf-parse';
 import { pdfToPng } from 'pdf-to-png-converter';
 import { Buffer } from 'buffer';
+import * as fs from 'fs';
+import * as path from 'path';
+import * as os from 'os';
 
 interface PDFPage {
   pageNumber: number;
@@ -22,8 +25,15 @@ export async function extractPDFText(buffer: Buffer): Promise<{ text: string; nu
 }
 
 export async function convertPDFToImages(buffer: Buffer, maxPages: number = 10): Promise<Buffer[]> {
+  let tempFilePath: string | null = null;
+  
   try {
-    const pngPages = await pdfToPng(buffer as any, {
+    const tempDir = os.tmpdir();
+    tempFilePath = path.join(tempDir, `temp-pdf-${Date.now()}.pdf`);
+    
+    await fs.promises.writeFile(tempFilePath, buffer);
+    
+    const pngPages = await pdfToPng(tempFilePath, {
       disableFontFace: false,
       useSystemFonts: false,
       viewportScale: 2.0,
@@ -34,6 +44,14 @@ export async function convertPDFToImages(buffer: Buffer, maxPages: number = 10):
   } catch (error) {
     console.error('Error converting PDF to images:', error);
     throw new Error(`Failed to convert PDF to images: ${error instanceof Error ? error.message : 'Unknown error'}`);
+  } finally {
+    if (tempFilePath && fs.existsSync(tempFilePath)) {
+      try {
+        await fs.promises.unlink(tempFilePath);
+      } catch (cleanupError) {
+        console.error('Error cleaning up temp file:', cleanupError);
+      }
+    }
   }
 }
 
